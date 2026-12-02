@@ -192,8 +192,8 @@
     background-color: var(--ground);
     cursor: default; touch-action: none;
   }
-  #canvas.space { cursor: grab; }
-  #canvas.panning { cursor: grabbing; }
+  #canvas.space, #canvas.space .card * { cursor: grab; }
+  #canvas.panning, #canvas.panning .card * { cursor: grabbing; }
   #canvas.connect { cursor: crosshair; }
   #world { position: absolute; top: 0; left: 0; transform-origin: 0 0; will-change: transform; }
   #conns { position: absolute; top: 0; left: 0; overflow: visible; pointer-events: none; }
@@ -375,6 +375,9 @@
   .colnote:hover .cdel { opacity: 1; }
 
   .link-card { text-decoration: none; color: inherit; display: block; }
+  .link-thumb { display: block; width: 100%; max-height: 280px; object-fit: contain; border-radius: 5px; margin-bottom: 8px; }
+  .link-heading { font-weight: 600; line-height: 1.35; margin-bottom: 5px; overflow-wrap: anywhere; }
+  .link-desc.auto-desc { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   .link-url { font-size: 13px; font-family: "IBM Plex Mono", monospace; color: var(--accent); word-break: break-all; }
   .link-desc { font-size: 14.5px; line-height: 1.5; color: var(--ink-soft); margin-top: 4px; }
   .link-open { margin-top: 6px; font-size: 13px; color: var(--ink-faint); }
@@ -787,7 +790,7 @@
     </button>
     <button class="rbtn" data-add="link" aria-label="링크 추가">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M9 15 15 9M10.5 6.5 12 5a4 4 0 0 1 6 6l-1.5 1.5M13.5 17.5 12 19a4 4 0 0 1-6-6l1.5-1.5"/></svg>
-      <span class="tip">링크</span>
+      <span class="tip">링크 · 캔버스로 끌어놓기</span>
     </button>
     <button class="rbtn" data-add="label" aria-label="라벨 추가">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 8a2 2 0 0 1 2-2h9l7 6-7 6H5a2 2 0 0 1-2-2z"/><circle cx="8" cy="12" r="1.3" fill="currentColor" stroke="none"/></svg>
@@ -828,7 +831,7 @@
         <b>빈 캔버스</b><br>
         왼쪽 도구로 카드를 추가하거나 캔버스를 <b>더블클릭</b>하세요.<br>
         빈 곳을 드래그하면 <b>범위 선택</b> · <b>Space+드래그</b> 또는 휠로 화면 이동.<br>
-        <b>⌘/Ctrl+C·V</b>로 복사·붙여넣기 · 다 되면 <b>팀에 게시</b>.
+        링크를 붙여넣으면 미리보기 카드가 생깁니다. <b>Option/Alt+드래그</b>로 카드를 복제하세요.
       </div>
     </div>
   </main>
@@ -1069,6 +1072,7 @@
 
   // ---------- 실행 취소 / 다시 실행 (⌘/Ctrl+Z) ----------
   var undoStack = [], redoStack = [], histBase = null, histTimer = null;
+  var historyPreviews = new Map();
   // 스냅샷에서 이미지 바이트(base64)는 제외 — 그리기 중 획마다 커밋할 때 메모리 폭주/멈춤 방지
   function histSnap() {
     var cards = {};
@@ -1080,6 +1084,12 @@
         for (var p in c) { if (p !== "src") lean[p] = c[p]; }
         lean.src = "#";
         cards[keys[i]] = lean;
+      } else if (c && c.type === "link") {
+        // 대표 이미지 로딩과 자동 높이 변경은 별도의 실행 취소 단계를 만들지 않는다.
+        var link = Object.assign({}, c);
+        if (link.preview) historyPreviews.set(link.url, link.preview);
+        delete link.preview; delete link.h;
+        cards[keys[i]] = link;
       } else {
         cards[keys[i]] = c;
       }
@@ -1105,6 +1115,10 @@
     // 스냅샷엔 이미지 바이트가 없으므로 현재 state 에서 되살림
     Object.keys(s.cards).forEach(function (k) {
       var c = s.cards[k];
+      if (c && c.type === "link") {
+        if (historyPreviews.has(c.url)) c.preview = historyPreviews.get(c.url);
+        c.h = DEFAULT_SIZE.link[1];
+      }
       if (c && c.type === "image" && c.src === "#") {
         c.src = (state.cards[k] && state.cards[k].src) || "";
       }
@@ -1122,6 +1136,7 @@
     publishBtn.classList.add("dirty");
     scheduleSave();
     updatePublishMeta();
+    if (_cnOnDirty) _cnOnDirty();
   }
   function undo() {
     clearTimeout(histTimer); histCommit();
@@ -1409,6 +1424,7 @@
   var selectedConn = null;
   function isSel(id) { return selectedIds.indexOf(id) >= 0; }
 
+  var renderedCards = new WeakMap();
   function render() {
     var ids = Object.keys(state.cards);
     emptyHint.style.display = ids.length ? "none" : "grid";
@@ -1418,7 +1434,11 @@
     });
     cardArr().forEach(function (c) {
       var el = cardLayer.querySelector('[data-id="' + c.id + '"]');
-      if (!el) { el = buildCard(c); cardLayer.appendChild(el); el.classList.add("spawn"); }
+      if (el && renderedCards.get(el) !== c) { el.remove(); el = null; }
+      if (!el) {
+        el = buildCard(c); renderedCards.set(el, c);
+        cardLayer.appendChild(el); el.classList.add("spawn");
+      }
       syncCard(el, c);
     });
     renderConns();
@@ -1784,39 +1804,148 @@
     return z;
   }
 
-  function linkBody(c, body) {
-    if (c.url) {
-      var a = h("a", "link-card", { href: c.url, target: "_blank", rel: "noopener noreferrer" });
-      var u = h("div", "link-url"); u.textContent = c.url;
-      a.appendChild(u);
-      if (c.desc) { var d = h("div", "link-desc"); d.textContent = c.desc; a.appendChild(d); }
-      var o = h("div", "link-open"); o.textContent = "새 탭에서 열기 ↗"; a.appendChild(o);
-      a.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
-      if (!readOnly) {
-        var edit = h("button", "additem"); edit.textContent = "링크 수정";
-        edit.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
-        edit.addEventListener("click", function () { c._editing = true; buildBody(body, c); });
-        var frag = document.createDocumentFragment(); frag.appendChild(a);
-        if (!c._editing) { frag.appendChild(edit); return wrapFrag(frag); }
-      }
-      if (!c._editing) return a;
+  function webUrl(value, allowBare) {
+    var text = String(value || "").trim();
+    if (!text || /\s/.test(text)) return null;
+    if (allowBare && /^(?:[\w-]+\.)+[\w-]+(?::\d+)?(?:[/?#]|$)/i.test(text)) text = "https://" + text;
+    try {
+      var url = new URL(text);
+      return /^https?:$/.test(url.protocol) && !url.username && !url.password ? url : null;
+    } catch (err) { return null; }
+  }
+
+  function directThumbnail(url) {
+    var host = url.hostname.replace(/^(www\.|m\.)/, "");
+    var id;
+    if (host === "youtu.be") id = url.pathname.slice(1);
+    if (host === "youtube.com" || host === "youtube-nocookie.com") {
+      id = url.pathname === "/watch" ? url.searchParams.get("v") : (url.pathname.match(/^\/(?:shorts|embed|live)\/([^/]+)/) || [])[1];
     }
-    var form = h("div", "");
-    var uu = h("input", "field", { placeholder: "https://…", value: c.url || "", spellcheck: "false" });
-    var dd = h("textarea", "field", { placeholder: "설명 (선택)", spellcheck: "false" }); dd.value = c.desc || ""; dd.style.resize = "vertical";
-    [uu, dd].forEach(function (x) { x.disabled = readOnly; x.addEventListener("pointerdown", function (e) { e.stopPropagation(); }); });
-    var ok = h("button", "additem"); ok.textContent = "저장";
-    ok.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
-    ok.addEventListener("click", function () {
-      var v = uu.value.trim();
-      if (v && !/^https?:\/\//i.test(v)) v = "https://" + v;
-      c.url = v; c.desc = dd.value.trim(); c._editing = false;
-      buildBody(form.parentNode, c); markDirty();
+    if (id && /^[\w-]{11}$/.test(id)) return "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg";
+    if (/\.(?:avif|gif|jpe?g|png|webp)$/i.test(url.pathname)) return url.href;
+    return "";
+  }
+
+  var pendingPreviews = new Map();
+  function lookupPreview(url) {
+    var key = url.href;
+    if (pendingPreviews.has(key)) return pendingPreviews.get(key);
+    var controller = new AbortController();
+    var timer = setTimeout(function () { controller.abort(); }, 12000);
+    var lookup = fetch("https://api.microlink.io/?url=" + encodeURIComponent(key), {
+      signal: controller.signal, credentials: "omit", referrerPolicy: "no-referrer"
+    }).then(function (res) {
+      if (!res.ok) throw new Error("preview");
+      return res.json();
+    }).then(function (result) {
+      if (result.status !== "success" || !result.data) return null;
+      var data = result.data, image = webUrl(data.image && data.image.url);
+      return { title: String(data.title || "").slice(0, 300), desc: String(data.description || "").slice(0, 600), image: image ? image.href : "" };
+    }).catch(function () { return null; }).finally(function () {
+      clearTimeout(timer); pendingPreviews.delete(key);
     });
-    form.appendChild(uu); form.appendChild(dd); form.appendChild(ok);
+    pendingPreviews.set(key, lookup);
+    return lookup;
+  }
+
+  function publicPreviewURL(url) {
+    var host = url.hostname;
+    if (!host.includes(".") || /^\d+\.\d+\.\d+\.\d+$/.test(host) || /\.(?:local|localhost|internal|test|lan)$/i.test(host)) return null;
+    if (url.searchParams.size && Array.from(url.searchParams.keys()).some(function (k) {
+      return /token|secret|password|signature|credential|^key$|^auth$|^code$/i.test(k);
+    })) return null;
+    var publicUrl = new URL(url.href);
+    publicUrl.hash = "";
+    return publicUrl;
+  }
+
+  function updatePreview(c, url) {
+    var publicUrl = publicPreviewURL(url);
+    if (!publicUrl || directThumbnail(url)) return;
+    var cardEl = cardLayer.querySelector('[data-id="' + c.id + '"]');
+    var button = cardEl && cardEl.querySelector(".preview-fetch");
+    if (button) { button.disabled = true; button.textContent = "미리보기 불러오는 중…"; }
+    lookupPreview(publicUrl).then(function (preview) {
+      if (readOnly || state.cards[c.id] !== c || c.url !== url.href) return;
+      if (!preview || !(preview.title || preview.desc || preview.image)) {
+        if (button) { button.disabled = false; button.textContent = "미리보기 다시 시도"; }
+        return;
+      }
+      c.preview = preview;
+      var el = cardLayer.querySelector('[data-id="' + c.id + '"]');
+      if (el && !el.querySelector(".link-editor")) {
+        buildBody(el.querySelector(".card-body"), c);
+        refreshCardHeight(c.id);
+      }
+      markDirty();
+    });
+  }
+
+  function linkBody(c, body, editing) {
+    var url = webUrl(c.url, true);
+    if (url && !editing) {
+      var wrap = h("div");
+      var a = h("a", "link-card", { href: url.href, target: "_blank", rel: "noopener noreferrer", draggable: "false" });
+      var preview = c.preview || {};
+      var image = webUrl(preview.image) || webUrl(directThumbnail(url));
+      if (image) {
+        var img = h("img", "link-thumb", { alt: "", loading: "lazy", draggable: "false", referrerpolicy: "no-referrer" });
+        img.onload = function () { refreshCardHeight(c.id); };
+        img.onerror = function () { img.remove(); refreshCardHeight(c.id); };
+        img.src = image.href; a.appendChild(img);
+      }
+      if (preview.title) {
+        var title = h("div", "link-heading"); title.textContent = preview.title; a.appendChild(title);
+      }
+      var u = h("div", "link-url"); u.textContent = url.href; a.appendChild(u);
+      if (c.desc || preview.desc) {
+        var d = h("div", c.desc ? "link-desc" : "link-desc auto-desc"); d.textContent = c.desc || preview.desc; a.appendChild(d);
+      }
+      var o = h("div", "link-open"); o.textContent = "새 탭에서 열기 ↗"; a.appendChild(o);
+      wrap.appendChild(a);
+      if (!readOnly) {
+        makeDraggable(a, c);
+        var edit = h("button", "additem"); edit.textContent = "링크 수정";
+        edit.onclick = function () {
+          body.replaceChildren(linkBody(c, body, true)); body.querySelector("input").focus(); refreshCardHeight(c.id);
+        };
+        wrap.appendChild(edit);
+        if (!image && publicPreviewURL(url)) {
+          var refresh = h("button", "additem preview-fetch"); refresh.textContent = "미리보기 가져오기";
+          refresh.title = "공개 링크의 대표 이미지와 설명을 Microlink에서 가져옵니다";
+          refresh.onclick = function () { c.url = url.href; updatePreview(c, url); };
+          wrap.appendChild(refresh);
+        }
+      }
+      return wrap;
+    }
+    if (readOnly) return h("div");
+    var form = h("form", "link-editor");
+    var uu = h("input", "field", { placeholder: "https://…", value: c.url || "", required: "", "aria-label": "링크 주소" });
+    var dd = h("textarea", "field", { placeholder: "설명 (선택)", "aria-label": "링크 설명" });
+    dd.value = c.desc || "";
+    var ok = h("button", "additem", { type: "submit" }); ok.textContent = "저장";
+    uu.title = "공개 웹페이지의 대표 이미지와 설명은 Microlink에서 가져옵니다";
+    uu.oninput = function () { uu.setCustomValidity(""); };
+    uu.onpaste = function (event) {
+      if (readOnly || c.url || uu.value || !event.clipboardData) return;
+      var pasted = transferredURL(event.clipboardData);
+      if (!pasted) return;
+      event.preventDefault(); uu.value = pasted.href;
+      form.requestSubmit();
+    };
+    form.onsubmit = function (event) {
+      event.preventDefault();
+      var next = webUrl(uu.value, true);
+      if (!next) { uu.setCustomValidity("웹 주소를 입력하세요."); uu.reportValidity(); return; }
+      if (next.href !== c.url) delete c.preview;
+      c.url = next.href; c.desc = dd.value.trim();
+      buildBody(body, c); refreshCardHeight(c.id); markDirty();
+      if (!c.preview) updatePreview(c, next);
+    };
+    form.append(uu, dd, ok);
     return form;
   }
-  function wrapFrag(frag) { var d = document.createElement("div"); d.appendChild(frag); return d; }
 
   function loadImageFile(file, c) {
     if (!file || !/^image\//.test(file.type)) return;
@@ -2164,8 +2293,9 @@
   function deselect() { select(null); }
 
   // ---------- card ops ----------
-  function addCard(type, wx, wy) {
+  function addCard(type, wx, wy, linkUrl) {
     if (readOnly) return;
+    clearTimeout(histTimer); histCommit();
     var sz = DEFAULT_SIZE[type] || [220, 160];
     var ctr = (wx == null) ? viewCenterWorld() : { x: wx, y: wy };
     var c = {
@@ -2177,11 +2307,13 @@
     if (type === "label") c.textColor = "white";
     if (type === "column") c.items = [{ id: uid("n"), text: "" }];
     if (type === "todo") c.items = [{ id: uid("i"), text: "", done: false }];
+    if (linkUrl) c.url = linkUrl.href;
     state.cards[c.id] = c;
     render(); select(c.id); markDirty();
     var el = cardLayer.querySelector('[data-id="' + c.id + '"]');
-    var f = el && el.querySelector(".card-title, .label-input");
+    var f = el && el.querySelector(type === "link" ? ".link-editor input" : ".card-title, .label-input");
     if (f) f.focus();
+    if (linkUrl) updatePreview(c, linkUrl);
     return c;
   }
   function cloneCardData(c, dx, dy) {
@@ -2276,7 +2408,7 @@
     toast(src.length > 1 ? (src.length + "개 복사됨") : "복사됨");
   }
   // origCards: 원본 배열 (연결 관계 복사에 사용). null이면 연결 복사 안 함.
-  function pasteCards(newCards, origCards, ox, oy) {
+  function pasteCards(newCards, origCards, ox, oy, deferSave) {
     var idMap = {};
     newCards.forEach(function (n, i) {
       if (origCards && origCards[i]) idMap[origCards[i].id] = n.id;
@@ -2288,13 +2420,13 @@
         var cn = state.conns[k];
         if (idMap[cn.from] && idMap[cn.to]) {
           var nk = uid("k");
-          state.conns[nk] = { id: nk, from: idMap[cn.from], to: idMap[cn.to] };
+          state.conns[nk] = Object.assign({}, cn, { id: nk, from: idMap[cn.from], to: idMap[cn.to] });
         }
       });
     }
     render();
     selectMany(newCards.map(function (n) { return n.id; }));
-    markDirty();
+    if (!deferSave) markDirty();
   }
   function pasteClipboard() {
     if (!clipboard || !clipboard.cards.length) return;
@@ -2343,14 +2475,26 @@
 
   // ---------- drag / resize ----------
   function makeDraggable(handle, c, onTap) {
+    var suppressClick = false;
+    if (handle.tagName === "A") {
+      handle.addEventListener("click", function (e) {
+        if (suppressClick && e.detail) e.preventDefault();
+        suppressClick = false;
+      });
+    }
     handle.addEventListener("pointerdown", function (e) {
       if (connectMode || drawMode) return;
       if (e.button !== 0 || e.shiftKey) return;
       if (readOnly && !onTap) return;
       e.stopPropagation();
+      e.preventDefault();
       var canMove = !readOnly;
+      if (canMove && document.activeElement && handle !== document.activeElement) document.activeElement.blur();
       // 여러 개 선택돼 있고 이 카드가 그 안에 있으면 함께 이동
       var ids = canMove ? ((selectedIds.length > 1 && isSel(c.id)) ? selectedIds.slice() : [c.id]) : [];
+      suppressClick = false;
+      var duplicate = canMove && e.altKey;
+      var originals = ids.slice();
       var starts = {};
       var gb = null;
       ids.forEach(function (id) {
@@ -2364,7 +2508,16 @@
       handle.setPointerCapture(e.pointerId);
       function mv(ev) {
         var dx = (ev.clientX - startX) / view.scale, dy = (ev.clientY - startY) / view.scale;
-        if (Math.abs(dx) + Math.abs(dy) > 2) moved = true;
+        if (ev.pointerId !== e.pointerId) return;
+        if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 4) return;
+        if (!moved && canMove) { clearTimeout(histTimer); histCommit(); }
+        if (!moved && duplicate) {
+          var src = originals.map(function (id) { return state.cards[id]; });
+          var copies = src.map(function (card) { return cloneCardData(card, 0, 0); });
+          pasteCards(copies, src, 0, 0, true);
+          ids = copies.map(function (card) { starts[card.id] = { x: card.x, y: card.y }; return card.id; });
+        }
+        moved = true;
         var snap = (gb && !ev.altKey) ? snapMoveDelta(ids, gb, dx, dy) : { dx: dx, dy: dy, guides: [] };
         ids.forEach(function (id) {
           var cc = state.cards[id]; if (!cc || !starts[id]) return;
@@ -2375,17 +2528,21 @@
         renderGuides(snap.guides);
         renderConns();
       }
-      function up() {
-        handle.releasePointerCapture(e.pointerId);
+      function up(ev) {
+        if (ev.pointerId !== e.pointerId) return;
+        handle.removeEventListener("pointercancel", up);
+        if (handle.hasPointerCapture(e.pointerId)) handle.releasePointerCapture(e.pointerId);
         handle.removeEventListener("pointermove", mv);
         handle.removeEventListener("pointerup", up);
-        ids.forEach(function (id) { var el = cardLayer.querySelector('[data-id="' + id + '"]'); if (el) el.classList.remove("dragging"); });
+        originals.forEach(function (id) { var el = cardLayer.querySelector('[data-id="' + id + '"]'); if (el) el.classList.remove("dragging"); });
         renderGuides([]);
+        suppressClick = moved;
         if (moved && canMove) markDirty();
-        else if (!moved && onTap) onTap();
+        else if (!moved && onTap && ev.type !== "pointercancel") onTap();
       }
       handle.addEventListener("pointermove", mv);
       handle.addEventListener("pointerup", up);
+      handle.addEventListener("pointercancel", up);
     });
   }
   function addResize(el, c) {
@@ -2722,6 +2879,12 @@
   window.addEventListener("keydown", function (e) { if (e.code === "Space" && !isTyping(e)) { space = true; canvas.classList.add("space"); } });
   window.addEventListener("keyup", function (e) { if (e.code === "Space") { space = false; canvas.classList.remove("space"); } });
 
+  window.addEventListener("blur", function () { space = false; canvas.classList.remove("space"); });
+  canvas.addEventListener("pointerdown", function (e) {
+    if (e.pointerType === "touch" || drawMode || !(e.button === 1 || (e.button === 0 && space))) return;
+    e.preventDefault(); e.stopImmediatePropagation(); startPan(e);
+  }, true);
+
   function startPan(e) {
     var sx = e.clientX, sy = e.clientY, ox = view.x, oy = view.y;
     canvas.classList.add("panning");
@@ -2731,8 +2894,10 @@
       canvas.classList.remove("panning");
       canvas.removeEventListener("pointermove", mv);
       canvas.removeEventListener("pointerup", up);
+      canvas.removeEventListener("pointercancel", up);
       saveView();
     }
+    canvas.addEventListener("pointercancel", up);
     canvas.addEventListener("pointermove", mv);
     canvas.addEventListener("pointerup", up);
   }
@@ -2919,8 +3084,6 @@
     if (mod && kl === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
     if (mod && kl === "y") { e.preventDefault(); redo(); return; }
 
-    if (mod && kl === "c") { if (selectedIds.length) { e.preventDefault(); copySelection(); } return; }
-    if (mod && kl === "v") { if (clipboard && clipboard.cards.length) { e.preventDefault(); pasteClipboard(); } return; }
     if (mod && kl === "d") { if (selectedIds.length) { e.preventDefault(); duplicateSelection(); } return; }
     if (mod && kl === "a") {
       e.preventDefault();
@@ -2947,31 +3110,36 @@
     }
   });
 
-  // 입력칸에서 텍스트를 복사하면(=시스템 클립보드가 텍스트가 됨) 카드 클립보드를 비워
-  // 다음 붙여넣기에서 예전에 복사한 카드가 딸려오지 않게 한다.
+  var cardCopyToken = "";
   window.addEventListener("copy", function (e) {
-    if (isTyping(e)) { clipboard = null; pasteRun = 0; }
-  });
-  window.addEventListener("cut", function (e) {
-    if (isTyping(e)) { clipboard = null; pasteRun = 0; }
+    if (isTyping(e) || readOnly || !selectedIds.length || !e.clipboardData || !window.getSelection().isCollapsed) return;
+    copySelection();
+    cardCopyToken = "케어노트 카드 " + uid();
+    var copied = clipboard.cards[0];
+    e.clipboardData.setData("text/plain", clipboard.cards.length === 1 && copied.type === "link" && copied.url ? copied.url : cardCopyToken);
+    e.clipboardData.setData("application/x-carenote-copy", cardCopyToken);
+    e.preventDefault();
   });
 
-  // 붙여넣기: 시스템 클립보드에 이미지가 있을 때만 이미지 카드로. (카드 복붙은 ⌘/Ctrl+V 키 처리에서만 — 텍스트 붙여넣기와 섞이지 않게)
+  function transferredURL(data) {
+    var uri = data.getData("text/uri-list").split(/\r?\n/).find(function (line) { return line && line[0] !== "#"; });
+    return webUrl(uri || data.getData("text/plain"), true);
+  }
+
   window.addEventListener("paste", function (e) {
-    if (readOnly) return;
-    if (isTyping(e)) return;                 // 입력칸에 텍스트/이미지 붙여넣는 중이면 건드리지 않음
-    var items = e.clipboardData && e.clipboardData.items;
-    var imgItems = [];
-    if (items) for (var i = 0; i < items.length; i++) {
-      if (items[i].type && items[i].type.indexOf("image") === 0) imgItems.push(items[i]);
+    var data = e.clipboardData;
+    if (readOnly || isTyping(e) || !data || window.__CN_ROUTE?.view === "home") return;
+    if (clipboard && (data.getData("application/x-carenote-copy") === cardCopyToken || data.getData("text/plain") === cardCopyToken)) {
+      e.preventDefault(); pasteClipboard(); return;
     }
-    if (imgItems.length) {
-      var w = viewCenterWorld();
-      imgItems.forEach(function (it, n) {
-        var c = addCard("image", w.x + n * 26, w.y + n * 26);
-        loadImageFile(it.getAsFile(), c);
-      });
+    var w = viewCenterWorld(), url = transferredURL(data);
+    if (url) {
+      e.preventDefault(); addCard("link", w.x, w.y, url); return;
     }
+    Array.from(data.items).filter(function (item) { return item.type.startsWith("image/"); }).forEach(function (item, i) {
+      var file = item.getAsFile();
+      if (file) { e.preventDefault(); loadImageFile(file, addCard("image", w.x + i * 26, w.y + i * 26)); }
+    });
   });
 
   // 폴더의 이미지 파일을 캔버스로 끌어다 놓기 → 그 자리에 이미지 그대로 얹힘 (여러 장 가능)
@@ -2986,7 +3154,9 @@
   });
   canvas.addEventListener("dragover", function (e) {
     if (readOnly) return;
-    if (isFileDrag(e)) { e.preventDefault(); try { e.dataTransfer.dropEffect = "copy"; } catch (x) {} }
+    if (isFileDrag(e) || (!isTyping(e) && Array.from(e.dataTransfer.types).some(function (t) {
+      return ["text/uri-list", "text/plain", "application/x-carenote-tool"].includes(t);
+    }))) { e.preventDefault(); try { e.dataTransfer.dropEffect = "copy"; } catch (x) {} }
   });
   canvas.addEventListener("dragleave", function (e) {
     if (readOnly) return;
@@ -2996,7 +3166,15 @@
     if (readOnly) return;
     fileDragDepth = 0; canvas.classList.remove("file-over");
     var files = e.dataTransfer && e.dataTransfer.files;
-    if (!files || !files.length) return;
+    if (!files || !files.length) {
+      if (isTyping(e)) return;
+      var tool = e.dataTransfer.getData("application/x-carenote-tool");
+      var url = transferredURL(e.dataTransfer);
+      var pt = screenToWorld(e.clientX, e.clientY);
+      if (Object.prototype.hasOwnProperty.call(DEFAULT_SIZE, tool)) { e.preventDefault(); addCard(tool, pt.x, pt.y); }
+      else if (url) { e.preventDefault(); addCard("link", pt.x, pt.y, url); }
+      return;
+    }
     var imgs = Array.prototype.filter.call(files, function (f) { return /^image\//.test(f.type); });
     if (!imgs.length) return;
     e.preventDefault();
@@ -3023,6 +3201,12 @@
     inp.click();
   }
   document.querySelectorAll("[data-add]").forEach(function (b) {
+    b.draggable = true;
+    b.addEventListener("dragstart", function (e) {
+      if (readOnly) { e.preventDefault(); return; }
+      e.dataTransfer.setData("application/x-carenote-tool", b.dataset.add);
+      e.dataTransfer.effectAllowed = "copy";
+    });
     b.addEventListener("click", function () {
       var type = b.getAttribute("data-add");
       if (type === "image") { pickImages(); return; }
@@ -3189,7 +3373,7 @@
     modeBadge.hidden = false;
     modeBadge.textContent = "읽기 전용";
     document.body.classList.remove("dirty");
-    render();
+    cardLayer.replaceChildren(); render();
   }
 
   // ---------- init ----------
