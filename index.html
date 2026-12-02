@@ -620,6 +620,43 @@
   #cnAdminBtn { position: fixed; right: 12px; bottom: 12px; z-index: 141; font: 600 11px "IBM Plex Sans", sans-serif; padding: 6px 12px; border-radius: 8px; background: var(--surface); border: 1px solid var(--hair-strong); color: var(--ink-soft); cursor: pointer; box-shadow: var(--shadow-1); }
   #cnAdminBtn:hover { color: var(--ink); border-color: var(--accent); }
 
+  .project-tile { position:relative; }
+  .project-tile .board-card { width:100%; height:100%; }
+  #homeGrid .project-copy { position:absolute; bottom:12px; right:12px; font-size:12px; color:var(--ink-soft); border:0; background:var(--surface); cursor:pointer; }
+  .board-shortcut .link-heading { color:var(--accent); }
+  .home-heading, #cardPanel header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+  .home-heading { margin-bottom:20px; flex-wrap:wrap; }
+  #homeBody .home-heading h1 { margin:0; }
+  #homeGrid button { font:inherit; color:var(--ink); text-align:left; }
+  #projectFilter, #cardQuery, #trayText { font:inherit; color:var(--ink); background:var(--ground); border:1px solid var(--hair-strong); border-radius:6px; padding:8px 10px; }
+  #cardPanel { position:fixed; z-index:105; inset:58px 12px auto auto; width:min(320px,calc(100vw - 24px)); max-height:calc(100dvh - 88px); display:flex; flex-direction:column; gap:12px; padding:14px; background:var(--surface); border:1px solid var(--hair-strong); border-radius:10px; box-shadow:var(--shadow-2); }
+  #cardPanel button, .col-fold, .col-grip { font:inherit; color:var(--ink-soft); background:transparent; border:none; cursor:pointer; }
+  #cardPanel #panelClose { font-size:20px; }
+  #trayForm { display:flex; gap:6px; } #trayText { min-width:0; flex:1; resize:vertical; }
+  #panelResults { overflow:auto; }
+  .panel-row { display:flex; align-items:center; border-top:1px solid var(--hair); gap:6px; padding:6px 0; }
+  .panel-entry { flex:1; min-width:0; text-align:left; padding:5px; }
+  .panel-entry strong, .panel-entry small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .panel-entry small { font-size:12px; color:var(--ink-faint); margin-top:3px; }
+  #panelResults p { color:var(--ink-soft); font-size:13px; margin:6px 0; }
+  #trayBtn.drop-target, #cardPanel.drop-target { outline:2px solid var(--accent); }
+  #boardFind[aria-expanded=true], #trayBtn[aria-expanded=true] { border-color:var(--accent); }
+  .col-fold { position:absolute; left:6px; top:7px; padding:4px; }
+  .card.folded .card-body { display:none; }
+  .colnote { position:relative; }
+  .colnote:has(.col-grip) { padding-left:22px; }
+  .col-grip { position:absolute; left:1px; top:4px; cursor:grab; touch-action:none; }
+  .colnote.insert-before { box-shadow:0 -2px var(--accent); }
+  .colnote.insert-after { box-shadow:0 2px var(--accent); }
+  @media(max-width:700px) { #boardFind, #trayBtn { padding:4px; white-space:nowrap; } #topbar { overflow-x:auto; } }
+  @media(max-width:700px) {
+    body.mv #topbar .wordmark, body.mv #topbar #modeBadge, body.mv #topbar .zoomctl, body.mv #topbar .spacer { display:none; }
+    body.mv #topbar #boardTitle { flex:1 1 40px; width:40px; }
+    body.mv #mvEdit { white-space:nowrap; }
+  }
+  .panel-entry:hover, .panel-entry:focus-visible { color:var(--accent) !important; }
+  .panel-row[data-stored] button::after { content:"보드에 배치 ↗"; font-size:11px; color:var(--ink-faint); }
+  body.cn-online #publishMeta { display:none; }
   /* ---- 홈 (프로젝트 목록) ---- */
   #home { position: fixed; inset: 0; background: var(--ground); overflow: auto; z-index: 50; }
   #homeTop {
@@ -654,7 +691,7 @@
     <span class="spacer"></span>
   </div>
   <div id="homeBody">
-    <h1>내 프로젝트</h1>
+    <div class="home-heading"><h1>내 프로젝트</h1><input type="search" id="projectFilter" placeholder="프로젝트 찾기" aria-label="프로젝트 찾기"></div>
     <div id="homeGrid"><div id="homeEmpty">불러오는 중…</div></div>
   </div>
 </div>
@@ -667,6 +704,10 @@
   })();
   window.__CN_BOARD_ID = window.__CN_ROUTE.view === "board" ? window.__CN_ROUTE.id : "default";
 
+  window.addEventListener("hashchange", function () {
+    var next = location.hash.match(/^#board\/([A-Za-z0-9_-]+)$/);
+    if ((next && next[1]) !== (window.__CN_ROUTE.id || null)) location.reload();
+  });
   window.__cnRenderHome = function () {
     document.title = "케어노트 — 내 프로젝트";
     var SB_URL = "https://mgvqhrdhshpuamihfvnp.supabase.co";
@@ -701,19 +742,40 @@
       }).catch(function () { alert("네트워크 오류로 생성하지 못했습니다."); });
     }
 
+    var projects = [], filter = document.getElementById("projectFilter");
+    filter.oninput = function () { render(projects); };
+    window.addEventListener("keydown", function (e) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault(); filter.focus(); filter.select();
+      }
+    });
     function render(list) {
+      projects = list;
       grid.innerHTML = "";
       list.sort(function (a, b) { return (b.updated_at || "").localeCompare(a.updated_at || ""); });
-      list.forEach(function (b) {
-        var el = document.createElement("div");
+      var matches = list.filter(function (b) { return (b.title || "제목 없음").toLowerCase().includes(filter.value.trim().toLowerCase()); });
+      if (!matches.length && filter.value.trim()) {
+        var empty = document.createElement("p"); empty.textContent = "일치하는 프로젝트가 없습니다."; grid.appendChild(empty);
+      }
+      matches.forEach(function (b) {
+        var el = document.createElement("button");
         el.className = "board-card";
         var t = document.createElement("div"); t.className = "bc-title"; t.textContent = b.title || "제목 없음";
         var m = document.createElement("div"); m.className = "bc-meta"; m.textContent = fmtAgo(b.updated_at);
         el.appendChild(t); el.appendChild(m);
         el.addEventListener("click", function () { location.hash = "#board/" + b.id; location.reload(); });
-        grid.appendChild(el);
+        var tile = document.createElement("div"); tile.className = "project-tile";
+        var copy = document.createElement("button"); copy.className = "project-copy";
+        copy.textContent = "링크 복사"; copy.setAttribute("aria-label",(b.title || "프로젝트") + " 보드 링크 복사");
+        copy.onclick = async function () {
+          var url = new URL(location.href); url.search = ""; url.hash = "board/" + b.id;
+          try { await navigator.clipboard.writeText(url.href); copy.textContent = "복사됨"; setTimeout(function () { copy.textContent = "링크 복사"; },1500); }
+          catch (err) { window.prompt("보드 링크를 복사하세요",url.href); }
+        };
+        try { sessionStorage.setItem("carenote:title:" + b.id,b.title || ""); } catch (err) {}
+        tile.append(el,copy); grid.appendChild(tile);
       });
-      var nb = document.createElement("div");
+      var nb = document.createElement("button");
       nb.className = "board-card new-board";
       nb.textContent = "+ 새 프로젝트";
       nb.addEventListener("click", createBoard);
@@ -748,6 +810,8 @@
     <span id="publishMeta">로컬 저장됨</span>
     <span class="spacer"></span>
     <span id="modeBadge" class="mode-badge" hidden></span>
+    <button class="tbtn" id="boardFind" title="이 보드에서 찾기 (⌘/Ctrl F)" aria-label="이 보드에서 찾기" aria-controls="cardPanel">찾기</button>
+    <button class="tbtn" id="trayBtn" aria-controls="cardPanel" title="미정리함 열기 · 카드를 여기로 끌어 보관">미정리함</button>
     <div class="zoomctl">
       <button id="zoomOut" aria-label="축소">−</button>
       <span class="zval" id="zoomVal" title="100%로 맞추기">100%</span>
@@ -836,6 +900,12 @@
     </div>
   </main>
 
+  <aside id="cardPanel" hidden aria-labelledby="panelTitle">
+    <header><strong id="panelTitle"></strong><button type="button" id="panelClose" aria-label="닫기">×</button></header>
+    <input type="search" id="cardQuery" placeholder="제목, 본문, 링크 찾기" aria-label="보드에서 찾을 내용">
+    <form id="trayForm" hidden><textarea id="trayText" rows="2" placeholder="메모 또는 링크" aria-label="미정리함에 추가할 내용"></textarea><button>추가</button></form>
+    <div id="panelResults"></div>
+  </aside>
   <button id="connDel" type="button" aria-label="연결선 삭제" hidden>✕</button>
 
   <div id="drawBar" hidden>
@@ -936,22 +1006,21 @@
   var homeBtnEl = document.getElementById("homeBtn");
   if (homeBtnEl) homeBtnEl.addEventListener("click", function () { location.hash = "#home"; location.reload(); });
 
+  function ownDraftKey(key) {
+    return key === DRAFT_KEY || (CN_BOARD_ID === "default" && key &&
+      (key === DRAFT_PREFIX || key === DRAFT_PREFIX + ":v2" || key.startsWith(DRAFT_PREFIX + ":/")) && !key.endsWith(":conflict"));
+  }
   var restoredDraft = false, restoredAt = 0;
   (function loadDraft() {
     try {
-      // 이 브라우저에 자동 저장된 초안을 전부 훑어서(예전 pathname 키까지 포함)
-      // 가장 최근에 저장된, 내용이 있는 걸 고릅니다.
-      var best = null, bestTime = -1, staleKeys = [];
+      var best = null;
       for (var i = 0; i < localStorage.length; i++) {
-        var k = localStorage.key(i);
-        if (!k || k.indexOf(DRAFT_PREFIX) !== 0) continue;
-        if (k.indexOf(":conflict") >= 0) continue;
-        var d;
-        try { d = JSON.parse(localStorage.getItem(k)); } catch (e2) { continue; }
-        if (!d || !d.state || typeof d.state !== "object") continue;
-        var t = d.savedAt || 0;
-        if (k !== DRAFT_KEY) staleKeys.push(k);
-        if (t > bestTime) { bestTime = t; best = d; }
+        var key = localStorage.key(i);
+        if (!ownDraftKey(key)) continue;
+        try {
+          var draft = JSON.parse(localStorage.getItem(key));
+          if (draft && draft.state && (!best || draft.savedAt > best.savedAt)) best = draft;
+        } catch (err) {}
       }
       if (!best) return;
 
@@ -969,11 +1038,7 @@
         dirty = true;
         restoredDraft = true;
         restoredAt = draftTime;
-        // 고정 키로 다시 저장해두고, 옛 키는 정리(단, 복원 성공 후에만).
-        try { localStorage.setItem(DRAFT_KEY, JSON.stringify({ baseRev: embedded.rev, state: state, savedAt: now() })); } catch (e3) {}
-        for (var j = 0; j < staleKeys.length; j++) {
-          try { localStorage.removeItem(staleKeys[j]); } catch (e4) {}
-        }
+
       }
     } catch (e) { /* ignore */ }
   })();
@@ -1198,14 +1263,12 @@
     document.body.classList.toggle("save-risk", !!bad);
   }
   function saveDraftNow() {
-    var payload = JSON.stringify({ baseRev: embedded.rev, state: state, savedAt: now() });
+    var payload = JSON.stringify({ baseRev: state.rev || 0, state: state, savedAt: now() });
     var lsOk = false;
     try {
       localStorage.setItem(DRAFT_KEY, payload);
       lsOk = true;
-    } catch (e) {
-      try { localStorage.removeItem(DRAFT_KEY); } catch (e2) {}
-    }
+    } catch (e) { /* IndexedDB에 새 초안을 저장할 때까지 기존 초안을 유지한다. */ }
     // 큰 보드거나 localStorage 실패 시 IndexedDB 에 저장하고 성공 여부 확인
     if (!lsOk || payload.length > 2.5 * 1024 * 1024) {
       idbSet(DRAFT_KEY, payload).then(function (idbOk) {
@@ -1250,15 +1313,18 @@
     try {
       for (var i = 0; i < localStorage.length; i++) {
         var k = localStorage.key(i);
-        if (!k || k.indexOf("contiboard:draft") !== 0 || k.indexOf(":conflict") >= 0) continue;
+        if (!ownDraftKey(k) && k !== DRAFT_KEY + ":recovery") continue;
         try {
           var d = JSON.parse(localStorage.getItem(k));
           if (d && d.state && typeof d.state === "object") out.push({ src: "localStorage", key: k, savedAt: d.savedAt || 0, state: d.state });
         } catch (e) {}
       }
     } catch (e) {}
-    return idbGet(DRAFT_KEY).then(function (raw) {
-      if (raw) { try { var d = JSON.parse(raw); if (d && d.state) out.push({ src: "IndexedDB", key: DRAFT_KEY, savedAt: d.savedAt || 0, state: d.state }); } catch (e) {} }
+    return Promise.all([idbGet(DRAFT_KEY),idbGet(DRAFT_KEY + ":recovery")]).then(function (copies) {
+      copies.forEach(function (raw,i) {
+        if (!raw) return;
+        try { var d = JSON.parse(raw); if (d && d.state) out.push({src:"IndexedDB", key:DRAFT_KEY + (i ? ":recovery" : ""), savedAt:d.savedAt || 0,state:d.state}); } catch (err) {}
+      });
       // 현재 게시본도 후보로 (비교용)
       out.push({ src: "현재 게시본", key: "(embedded)", savedAt: embedded.publishedAt || 0, state: JSON.parse(JSON.stringify(embedded)) });
       // savedAt 최신순, 통계 붙이기
@@ -1284,9 +1350,8 @@
     selectedIds = []; selectedId = null; selectedConn = null; hideConnDel();
     dirty = true; render(); histInit();
     document.body.classList.add("dirty"); publishBtn.classList.add("dirty"); updatePublishMeta();
-    scheduleSave();
-    closeRecover();
-    toast("전체 복원했습니다. 확인 후 '팀에 게시'로 저장하세요.", "팀에 게시", function () { publishBtn.click(); }, 12000);
+    markDirty(); closeRecover();
+    toast("이 프로젝트에 선택한 저장본을 복원했습니다.");
   }
   var restoreBannerEl = null;
   function showRestoreBanner(d, bs) {
@@ -1425,14 +1490,15 @@
   function isSel(id) { return selectedIds.indexOf(id) >= 0; }
 
   var renderedCards = new WeakMap();
+  function canvasCards() { return cardArr().filter(function (c) { return !c.unsorted; }); }
   function render() {
-    var ids = Object.keys(state.cards);
-    emptyHint.style.display = ids.length ? "none" : "grid";
+    var visible = canvasCards();
+    emptyHint.style.display = visible.length ? "none" : "grid";
     // remove stale
     Array.prototype.slice.call(cardLayer.children).forEach(function (el) {
-      if (!state.cards[el.dataset.id]) el.remove();
+      if (!state.cards[el.dataset.id] || state.cards[el.dataset.id].unsorted) el.remove();
     });
-    cardArr().forEach(function (c) {
+    visible.forEach(function (c) {
       var el = cardLayer.querySelector('[data-id="' + c.id + '"]');
       if (el && renderedCards.get(el) !== c) { el.remove(); el = null; }
       if (!el) {
@@ -1443,6 +1509,7 @@
     });
     renderConns();
     renderInk();
+    refreshPanel();
     boardTitle.value = state.title || "";
     updatePublishMeta();
   }
@@ -1588,8 +1655,28 @@
     head.appendChild(title);
     head.appendChild(kebab(c, el));
     if (c.type === "column") {
+      el.classList.add("column");
+      var fold = h("button", "col-fold", { type:"button" });
+      function showFold() {
+        el.classList.toggle("folded", !!c.folded);
+        fold.textContent = c.folded ? "▸" : "▾";
+        fold.setAttribute("aria-expanded", String(!c.folded));
+        fold.setAttribute("aria-label", c.folded ? "컬럼 펼치기" : "컬럼 접기");
+      }
+      showFold();
+      fold.onpointerdown = function (e) { e.stopPropagation(); };
+      fold.onclick = function () {
+        if (readOnly) {
+          el.classList.toggle("folded");
+          var open = !el.classList.contains("folded");
+          fold.textContent = open ? "▾" : "▸"; fold.setAttribute("aria-expanded", String(open));
+          fold.setAttribute("aria-label", open ? "컬럼 접기" : "컬럼 펼치기");
+        } else { c.folded = !c.folded; showFold(); markDirty(); }
+        refreshCardHeight(c.id);
+      };
+      head.appendChild(fold);
       var colCount = h("div", "col-count");
-      colCount.textContent = (c.items ? c.items.length : 0) + " cards";
+      colCount.textContent = (c.items ? c.items.length : 0) + "개";
       head.appendChild(colCount);
     }
     makeDraggable(head, c);
@@ -1613,7 +1700,7 @@
   function attachMarkdownList(ta, onChange) {
     var BULLET = "• ";
     ta.addEventListener("keydown", function (e) {
-      if (e.isComposing) return;
+      if (e.isComposing || e.metaKey || e.ctrlKey) return;
       if (ta.selectionStart !== ta.selectionEnd) return;
       var v = ta.value, s = ta.selectionStart;
       var lineStart = v.lastIndexOf("\n", s - 1) + 1;
@@ -1725,8 +1812,57 @@
     return row;
   }
 
+  function moveRow(source, item, dest, target, after) {
+    var at = source.items.indexOf(item);
+    if (readOnly || at < 0 || target === item) return;
+    clearTimeout(histTimer); histCommit();
+    source.items.splice(at,1);
+    dest.items.splice(dest.items.indexOf(target) + (after ? 1 : 0), 0, item);
+    if (source !== dest && !source.items.length) source.items.push({id:uid("n"),text:""});
+    if (source !== dest) rebuildCard(source.id);
+    rebuildCard(dest.id); markDirty();
+  }
+  function attachRowMove(grip, source, item) {
+    grip.onkeydown = function (e) {
+      if (!["ArrowUp","ArrowDown"].includes(e.key)) return;
+      e.preventDefault(); e.stopPropagation();
+      var down = e.key === "ArrowDown", target = source.items[source.items.indexOf(item) + (down ? 1 : -1)];
+      if (target) {
+        moveRow(source,item,source,target,down);
+        cardLayer.querySelector('[data-item="' + item.id + '"] .col-grip')?.focus();
+      }
+    };
+    grip.onpointerdown = function (e) {
+      if (e.button !== 0) return;
+      e.preventDefault(); e.stopPropagation(); grip.setPointerCapture(e.pointerId);
+      var row, after;
+      function clear() { if (row) row.classList.remove("insert-before","insert-after"); row = null; }
+      function locate(ev) {
+        clear(); row = document.elementFromPoint(ev.clientX,ev.clientY)?.closest(".colnote");
+        if (!row) return;
+        var r = row.getBoundingClientRect(); after = ev.clientY > r.top + r.height/2;
+        row.classList.add(after ? "insert-after" : "insert-before");
+      }
+      function finish(ev) {
+        grip.onpointermove = grip.onpointerup = grip.onpointercancel = null;
+        if (ev.type === "pointerup") locate(ev); else clear();
+        if (!row) return;
+        var dest = state.cards[row.closest(".card").dataset.id], id = row.dataset.item; clear();
+        var target = dest && dest.items.find(function (i) { return i.id === id; });
+        if (target) moveRow(source,item,dest,target,after);
+      }
+      grip.onpointermove = locate; grip.onpointerup = grip.onpointercancel = finish;
+    };
+  }
+
   function colNote(c, it) {
-    var row = h("div", "colnote");
+    var row = h("div", "colnote", { "data-item":it.id });
+    if (!readOnly) {
+      var grip = h("button", "col-grip", { type:"button", "aria-label":"메모 순서 변경", title:"끌어서 이동 · 위/아래 방향키로 순서 변경" });
+      grip.textContent = "⠿";
+      attachRowMove(grip, c, it);
+      row.appendChild(grip);
+    }
     var inp = h("textarea", "ci", { placeholder: "메모", spellcheck: "false", rows: "1" });
     inp.value = it.text || ""; inp.disabled = readOnly;
     autoGrow(inp);
@@ -1734,7 +1870,7 @@
     inp.addEventListener("input", function () { it.text = inp.value; autoGrow(inp); markDirty(); });
     inp.addEventListener("keydown", function (e) {
       if (readOnly || e.isComposing) return;
-      if (e.key === "Enter" && !e.shiftKey) {   // Enter = 새 카드, Shift+Enter = 줄바꿈
+      if (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.ctrlKey) {   // Enter = 새 카드, Shift+Enter = 줄바꿈
         e.preventDefault();
         var ni = { id: uid("n"), text: "" };
         var idx = c.items.indexOf(it);
@@ -1771,7 +1907,7 @@
   function refreshColCount(id) {
     var lbl = cardLayer.querySelector('[data-id="' + id + '"] .col-count');
     var c = state.cards[id];
-    if (lbl && c) lbl.textContent = (c.items ? c.items.length : 0) + " cards";
+    if (lbl && c) lbl.textContent = (c.items ? c.items.length : 0) + "개";
   }
 
   function dropUI(c) {
@@ -1814,6 +1950,11 @@
     } catch (err) { return null; }
   }
 
+  function linkedBoard(url) {
+    if (url.origin !== location.origin || url.pathname.replace(/(?:\/index\.html|\/)$/,"") !== location.pathname.replace(/(?:\/index\.html|\/)$/,"")) return null;
+    var match = url.hash.match(/^#board\/([A-Za-z0-9_-]+)$/);
+    return match ? match[1] : null;
+  }
   function directThumbnail(url) {
     var host = url.hostname.replace(/^(www\.|m\.)/, "");
     var id;
@@ -1861,7 +2002,7 @@
 
   function updatePreview(c, url) {
     var publicUrl = publicPreviewURL(url);
-    if (!publicUrl || directThumbnail(url)) return;
+    if (linkedBoard(url) || !publicUrl || directThumbnail(url)) return;
     var cardEl = cardLayer.querySelector('[data-id="' + c.id + '"]');
     var button = cardEl && cardEl.querySelector(".preview-fetch");
     if (button) { button.disabled = true; button.textContent = "미리보기 불러오는 중…"; }
@@ -1886,7 +2027,14 @@
     if (url && !editing) {
       var wrap = h("div");
       var a = h("a", "link-card", { href: url.href, target: "_blank", rel: "noopener noreferrer", draggable: "false" });
-      var preview = c.preview || {};
+      var board = linkedBoard(url);
+      if (board) {
+        var shortcut = h("strong","link-heading");
+        var title; try { title = sessionStorage.getItem("carenote:title:" + board); } catch (err) {}
+        shortcut.textContent = title || c.title || "케어노트 보드";
+        a.classList.add("board-shortcut"); a.target = "_self"; a.appendChild(shortcut);
+      }
+      var preview = board ? {} : c.preview || {};
       var image = webUrl(preview.image) || webUrl(directThumbnail(url));
       if (image) {
         var img = h("img", "link-thumb", { alt: "", loading: "lazy", draggable: "false", referrerpolicy: "no-referrer" });
@@ -1897,11 +2045,11 @@
       if (preview.title) {
         var title = h("div", "link-heading"); title.textContent = preview.title; a.appendChild(title);
       }
-      var u = h("div", "link-url"); u.textContent = url.href; a.appendChild(u);
+      var u = h("div", "link-url"); u.textContent = url.href; if (!board) a.appendChild(u);
       if (c.desc || preview.desc) {
         var d = h("div", c.desc ? "link-desc" : "link-desc auto-desc"); d.textContent = c.desc || preview.desc; a.appendChild(d);
       }
-      var o = h("div", "link-open"); o.textContent = "새 탭에서 열기 ↗"; a.appendChild(o);
+      var o = h("div", "link-open"); o.textContent = board ? "보드 열기 →" : "새 탭에서 열기 ↗"; a.appendChild(o);
       wrap.appendChild(a);
       if (!readOnly) {
         makeDraggable(a, c);
@@ -1910,7 +2058,7 @@
           body.replaceChildren(linkBody(c, body, true)); body.querySelector("input").focus(); refreshCardHeight(c.id);
         };
         wrap.appendChild(edit);
-        if (!image && publicPreviewURL(url)) {
+        if (!board && !image && publicPreviewURL(url)) {
           var refresh = h("button", "additem preview-fetch"); refresh.textContent = "미리보기 가져오기";
           refresh.title = "공개 링크의 대표 이미지와 설명을 Microlink에서 가져옵니다";
           refresh.onclick = function () { c.url = url.href; updatePreview(c, url); };
@@ -1998,6 +2146,13 @@
   }
 
   // ---------- kebab menu ----------
+  cardLayer.addEventListener("contextmenu", function (e) {
+    var el = e.target.closest(".card");
+    if (readOnly || !el || (isTyping(e) && document.activeElement === e.target)) return;
+    e.preventDefault();
+    var c = state.cards[el.dataset.id]; if (!isSel(c.id)) select(c.id);
+    openCtxMenu(e.clientX, e.clientY, c);
+  });
   function kebab(c, el) {
     var b = h("button", "kebab", { "aria-label": "카드 메뉴" });
     b.innerHTML = '<svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor"><circle cx="7" cy="3" r="1.3"/><circle cx="7" cy="7" r="1.3"/><circle cx="7" cy="11" r="1.3"/></svg>';
@@ -2017,6 +2172,9 @@
     closeCtx();
     var m = h("div", "ctxmenu");
     var isLabel = c.type === "label";
+    var stash = h("button", "mi"); stash.textContent = "미정리함으로 이동";
+    stash.onclick = function () { storeInTray(isSel(c.id) ? selectedIds.slice() : [c.id]); closeCtx(); };
+    m.appendChild(stash);
 
     if (isLabel) { var cap1 = h("div", "sw-cap"); cap1.textContent = "배경색"; m.appendChild(cap1); }
     var sw = h("div", "swatches");
@@ -2293,7 +2451,7 @@
   function deselect() { select(null); }
 
   // ---------- card ops ----------
-  function addCard(type, wx, wy, linkUrl) {
+  function addCard(type, wx, wy, linkUrl, initial) {
     if (readOnly) return;
     clearTimeout(histTimer); histCommit();
     var sz = DEFAULT_SIZE[type] || [220, 160];
@@ -2307,11 +2465,12 @@
     if (type === "label") c.textColor = "white";
     if (type === "column") c.items = [{ id: uid("n"), text: "" }];
     if (type === "todo") c.items = [{ id: uid("i"), text: "", done: false }];
+    if (initial) Object.assign(c, initial);
     if (linkUrl) c.url = linkUrl.href;
     state.cards[c.id] = c;
-    render(); select(c.id); markDirty();
+    render(); select(c.unsorted ? null : c.id); markDirty();
     var el = cardLayer.querySelector('[data-id="' + c.id + '"]');
-    var f = el && el.querySelector(type === "link" ? ".link-editor input" : ".card-title, .label-input");
+    var f = el && el.querySelector(type === "link" ? ".link-editor input" : type === "note" ? ".note-body" : ".card-title, .label-input");
     if (f) f.focus();
     if (linkUrl) updatePreview(c, linkUrl);
     return c;
@@ -2455,7 +2614,7 @@
     var ax = [gx, gx + gw / 2, gx + gw], ay = [gy, gy + gh / 2, gy + gh];
     var bestX = { d: TH }, bestY = { d: TH };
     Object.keys(state.cards).forEach(function (id) {
-      if (ids.indexOf(id) >= 0) return;
+      if (ids.indexOf(id) >= 0 || state.cards[id].unsorted) return;
       var c = state.cards[id];
       var tx = [c.x, c.x + c.w / 2, c.x + c.w], ty = [c.y, c.y + c.h / 2, c.y + c.h];
       ax.forEach(function (a) { tx.forEach(function (t) { var d = Math.abs(a - t); if (d < bestX.d) bestX = { d: d, adj: t - a, line: t, card: c }; }); });
@@ -2525,6 +2684,7 @@
           var el = cardLayer.querySelector('[data-id="' + id + '"]');
           if (el) { el.style.left = cc.x + "px"; el.style.top = cc.y + "px"; }
         });
+        markTrayTarget(trayDropTarget(ev));
         renderGuides(snap.guides);
         renderConns();
       }
@@ -2537,7 +2697,10 @@
         originals.forEach(function (id) { var el = cardLayer.querySelector('[data-id="' + id + '"]'); if (el) el.classList.remove("dragging"); });
         renderGuides([]);
         suppressClick = moved;
-        if (moved && canMove) markDirty();
+        var overTray = ev.type === "pointerup" && trayDropTarget(ev);
+        markTrayTarget(null);
+        if (moved && canMove && overTray) storeInTray(ids,true);
+        else if (moved && canMove) markDirty();
         else if (!moved && onTap && ev.type !== "pointercancel") onTap();
       }
       handle.addEventListener("pointermove", mv);
@@ -2567,7 +2730,7 @@
           var right = c.x + nw, bottom = c.y + nh;
           var bx = { d: TH }, by = { d: TH };
           Object.keys(state.cards).forEach(function (id) {
-            if (id === c.id) return;
+            if (id === c.id || state.cards[id].unsorted) return;
             var o = state.cards[id];
             [o.x, o.x + o.w / 2, o.x + o.w].forEach(function (t) { var d = Math.abs(right - t); if (d < bx.d) bx = { d: d, line: t, card: o }; });
             if (!auto) [o.y, o.y + o.h / 2, o.y + o.h].forEach(function (t) { var d = Math.abs(bottom - t); if (d < by.d) by = { d: d, line: t, card: o }; });
@@ -2705,6 +2868,7 @@
     connEdit.innerHTML = "";
     Object.keys(state.conns).forEach(function (k) {
       var cn = state.conns[k];
+      if (state.cards[cn.from]?.unsorted || state.cards[cn.to]?.unsorted) return;
       var g = connGeom(cn);
       if (!g) { delete state.conns[k]; return; }
       var sel = selectedConn === k;
@@ -2913,7 +3077,7 @@
       box.style.left = (x1 - r0.left) + "px"; box.style.top = (y1 - r0.top) + "px";
       box.style.width = (x2 - x1) + "px"; box.style.height = (y2 - y1) + "px";
       var w1 = screenToWorld(x1, y1), w2 = screenToWorld(x2, y2);
-      var hits = cardArr().filter(function (c) {
+      var hits = canvasCards().filter(function (c) {
         return c.x < w2.x && c.x + c.w > w1.x && c.y < w2.y && c.y + c.h > w1.y;
       }).map(function (c) { return c.id; });
       selectMany(hits);
@@ -3041,7 +3205,7 @@
   zoomVal.onclick = function () { var r = canvas.getBoundingClientRect(); zoomAt(r.left + r.width / 2, r.top + r.height / 2, 1); };
   document.getElementById("fitBtn").onclick = fitAll;
   function fitAll() {
-    var cs = cardArr();
+    var cs = canvasCards();
     var r = canvas.getBoundingClientRect();
     if (!cs.length) { view = { x: r.width / 2, y: r.height / 2, scale: 1 }; applyView(); saveView(); return; }
     var minx = 1e9, miny = 1e9, maxx = -1e9, maxy = -1e9;
@@ -3069,25 +3233,42 @@
   }
   window.addEventListener("keydown", function (e) {
     if (e.key === "Escape") {
+      if (panelMode) { closePanel(); return; }
       if (imgViewer) { closeImageViewer(); return; }
+      if (isTyping(e)) { e.target.blur(); return; }
       if (drawMode) { setDrawMode(false); return; }
       if (connectMode) setConnectMode(false);
       closeCtx(); deselect();
       return;
     }
+    if (!e.isComposing && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f" && !imgViewer) {
+      e.preventDefault(); openPanel("find"); return;
+    }
+    if (panel.contains(e.target)) return;
     if (imgViewer && (e.key === "+" || e.key === "=" || e.key === "-")) return; // 뷰어 열려있을 땐 그대로
-    if (isTyping(e)) return;
+    var editingSibling = (e.ctrlKey || e.metaKey) && e.key === "Enter" && e.target.closest?.(".card");
+    if (e.isComposing || (isTyping(e) && !editingSibling)) return;
     if (readOnly) return;
     var mod = e.metaKey || e.ctrlKey;
     var kl = (e.key || "").toLowerCase();
 
+    if (mod && e.key === "Enter" && (editingSibling || selectedIds.length === 1)) {
+      var current = state.cards[editingSibling?.dataset?.id || selectedId];
+      if (current && ["column","note"].includes(current.type)) {
+        e.preventDefault();
+        var sz = DEFAULT_SIZE[current.type];
+        var next = addCard(current.type,current.x + current.w + 24 + sz[0]/2,current.y + sz[1]/2);
+        centerCard(next);
+      }
+      return;
+    }
     if (mod && kl === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
     if (mod && kl === "y") { e.preventDefault(); redo(); return; }
 
     if (mod && kl === "d") { if (selectedIds.length) { e.preventDefault(); duplicateSelection(); } return; }
     if (mod && kl === "a") {
       e.preventDefault();
-      selectMany(Object.keys(state.cards));
+      selectMany(canvasCards().map(function (c) { return c.id; }));
       return;
     }
 
@@ -3112,7 +3293,7 @@
 
   var cardCopyToken = "";
   window.addEventListener("copy", function (e) {
-    if (isTyping(e) || readOnly || !selectedIds.length || !e.clipboardData || !window.getSelection().isCollapsed) return;
+    if (panel.contains(e.target) || isTyping(e) || readOnly || !selectedIds.length || !e.clipboardData || !window.getSelection().isCollapsed) return;
     copySelection();
     cardCopyToken = "케어노트 카드 " + uid();
     var copied = clipboard.cards[0];
@@ -3128,7 +3309,7 @@
 
   window.addEventListener("paste", function (e) {
     var data = e.clipboardData;
-    if (readOnly || isTyping(e) || !data || window.__CN_ROUTE?.view === "home") return;
+    if (readOnly || isTyping(e) || panel.contains(e.target) || !data || window.__CN_ROUTE?.view === "home") return;
     if (clipboard && (data.getData("application/x-carenote-copy") === cardCopyToken || data.getData("text/plain") === cardCopyToken)) {
       e.preventDefault(); pasteClipboard(); return;
     }
@@ -3136,7 +3317,11 @@
     if (url) {
       e.preventDefault(); addCard("link", w.x, w.y, url); return;
     }
-    Array.from(data.items).filter(function (item) { return item.type.startsWith("image/"); }).forEach(function (item, i) {
+    var images = Array.from(data.items).filter(function (item) { return item.type.startsWith("image/"); });
+    if (!images.length && data.getData("text/plain").trim()) {
+      e.preventDefault(); addCard("note", w.x, w.y, null, {body:data.getData("text/plain")}); return;
+    }
+    images.forEach(function (item, i) {
       var file = item.getAsFile();
       if (file) { e.preventDefault(); loadImageFile(file, addCard("image", w.x + i * 26, w.y + i * 26)); }
     });
@@ -3155,8 +3340,8 @@
   canvas.addEventListener("dragover", function (e) {
     if (readOnly) return;
     if (isFileDrag(e) || (!isTyping(e) && Array.from(e.dataTransfer.types).some(function (t) {
-      return ["text/uri-list", "text/plain", "application/x-carenote-tool"].includes(t);
-    }))) { e.preventDefault(); try { e.dataTransfer.dropEffect = "copy"; } catch (x) {} }
+      return ["text/uri-list", "text/plain", "application/x-carenote-tool", "application/x-carenote-tray"].includes(t);
+    }))) { e.preventDefault(); try { e.dataTransfer.dropEffect = Array.from(e.dataTransfer.types).includes("application/x-carenote-tray") ? "move" : "copy"; } catch (x) {} }
   });
   canvas.addEventListener("dragleave", function (e) {
     if (readOnly) return;
@@ -3165,6 +3350,10 @@
   canvas.addEventListener("drop", function (e) {
     if (readOnly) return;
     fileDragDepth = 0; canvas.classList.remove("file-over");
+    var storedId = e.dataTransfer.getData("application/x-carenote-tray");
+    if (storedId && state.cards[storedId]?.unsorted) {
+      e.preventDefault(); placeFromTray(state.cards[storedId],screenToWorld(e.clientX,e.clientY)); return;
+    }
     var files = e.dataTransfer && e.dataTransfer.files;
     if (!files || !files.length) {
       if (isTyping(e)) return;
@@ -3214,6 +3403,139 @@
     });
   });
 
+  var panel = document.getElementById("cardPanel");
+  var query = document.getElementById("cardQuery"), results = document.getElementById("panelResults");
+  var findBtn = document.getElementById("boardFind"), trayBtn = document.getElementById("trayBtn");
+  var trayForm = document.getElementById("trayForm"), trayText = document.getElementById("trayText");
+  var panelMode = "", panelOpener = null, dropHighlight = null;
+
+  function trayDropTarget(event) {
+    var hit = document.elementFromPoint(event.clientX,event.clientY);
+    if (trayBtn.contains(hit)) return trayBtn;
+    return panelMode === "tray" && panel.contains(hit) ? panel : null;
+  }
+  function markTrayTarget(target) {
+    if (target === dropHighlight) return;
+    if (dropHighlight) dropHighlight.classList.remove("drop-target");
+    dropHighlight = target;
+    if (target) target.classList.add("drop-target");
+  }
+  function storeInTray(ids, dragging) {
+    if (readOnly) return;
+    if (!dragging) { clearTimeout(histTimer); histCommit(); }
+    ids.forEach(function (id) { if (state.cards[id]) state.cards[id].unsorted = true; });
+    deselect(); render(); markDirty(); openPanel("tray");
+  }
+  function placeFromTray(card, point) {
+    if (readOnly || !card.unsorted) return;
+    clearTimeout(histTimer); histCommit();
+    delete card.unsorted;
+    card.x = Math.round(point.x - card.w / 2); card.y = Math.round(point.y - card.h / 2);
+    bringFront(card); render(); select(card.id); markDirty(); closePanel(false);
+  }
+  function centerCard(card) {
+    var r = canvas.getBoundingClientRect();
+    var scale = clamp(Math.min(1, (r.width - 48)/card.w, (r.height - 64)/Math.max(1,card.h)),0.2,1);
+    view.scale = scale;
+    view.x = r.width/2 - (card.x + card.w/2)*scale;
+    view.y = r.height/2 - (card.y + card.h/2)*scale;
+    applyView(); saveView();
+  }
+  function showFoundCard(card) {
+    if (card.unsorted) { openPanel("tray"); return; }
+    closePanel(false); select(card.id); centerCard(card);
+  }
+  function cardText(card) {
+    var url = card.url && webUrl(card.url,true), linked = url && linkedBoard(url), boardTitle = "";
+    try { if (linked) boardTitle = sessionStorage.getItem("carenote:title:" + linked); } catch (err) {}
+    return [card.title,boardTitle,card.body,card.caption,card.desc,card.preview?.title,card.preview?.desc,card.url]
+      .concat((card.items || []).map(function (item) { return item.text; })).filter(Boolean);
+  }
+  function refreshPanel() {
+    var cards = cardArr().reverse();
+    var stored = cards.filter(function (c) { return c.unsorted; });
+    trayBtn.textContent = stored.length ? "미정리함 " + stored.length : "미정리함";
+    if (!panelMode) return;
+    var searching = panelMode === "find";
+    var term = searching ? query.value.trim().toLocaleLowerCase() : "";
+    results.replaceChildren();
+    var matches = (searching ? cards : stored).filter(function (c) {
+      return !term || cardText(c).concat(TYPE_TAG[c.type]).join(" ").toLocaleLowerCase().includes(term);
+    });
+    if (!matches.length) {
+      var empty = h("p");
+      empty.textContent = searching ? "일치하는 카드가 없습니다." : (readOnly ? "보관한 카드가 없습니다." : "메모나 링크를 추가하거나, 카드를 미정리함으로 끌어놓으세요.");
+      results.appendChild(empty); return;
+    }
+    matches.forEach(function (c) {
+      var row = h("div", "panel-row");
+      var entry = h(searching || !readOnly ? "button" : "div", "panel-entry");
+      var parts = cardText(c);
+      var name = h("strong"); name.textContent = parts[0] || TYPE_TAG[c.type];
+      var sub = h("small");
+      var excerpt = term && parts.find(function (value) { return value.toLocaleLowerCase().includes(term); });
+      sub.textContent = [TYPE_TAG[c.type], c.unsorted && searching ? "미정리함" : "", excerpt && excerpt !== parts[0] ? excerpt : ""].filter(Boolean).join(" · ");
+      entry.append(name,sub); row.appendChild(entry);
+      if (searching) {
+        entry.onclick = function () {
+          showFoundCard(c);
+          if (c.unsorted) results.querySelector('[data-stored="' + c.id + '"] .panel-entry')?.focus();
+        };
+      } else {
+        row.dataset.stored = c.id;
+        if (!readOnly) {
+          entry.title = "클릭하면 보드 중앙에 배치 · 끌어서 원하는 곳에 배치";
+          entry.setAttribute("aria-label", name.textContent + " 보드에 배치");
+          entry.draggable = true;
+          entry.ondragstart = function (e) {
+            e.dataTransfer.setData("application/x-carenote-tray", c.id); e.dataTransfer.effectAllowed = "move";
+          };
+          entry.onclick = function () { placeFromTray(c,viewCenterWorld()); };
+        }
+      }
+      results.appendChild(row);
+    });
+  }
+  function openPanel(mode) {
+    closeCtx(); panelMode = mode; panelOpener = mode === "find" ? findBtn : trayBtn;
+    panel.hidden = false; var finding = mode === "find";
+    document.getElementById("panelTitle").textContent = finding ? "이 보드에서 찾기" : "미정리함";
+    findBtn.setAttribute("aria-expanded", String(finding)); trayBtn.setAttribute("aria-expanded", String(!finding));
+    query.hidden = !finding; trayForm.hidden = finding || readOnly;
+    refreshPanel();
+    if (finding) { query.focus(); query.select(); }
+    else if (!readOnly) trayText.focus(); else document.getElementById("panelClose").focus();
+  }
+  function closePanel(restoreFocus) {
+    panelMode = ""; panel.hidden = true;
+    findBtn.setAttribute("aria-expanded", "false"); trayBtn.setAttribute("aria-expanded", "false");
+    if (restoreFocus !== false && panelOpener) panelOpener.focus();
+  }
+  findBtn.onclick = function () { if (panelMode === "find") closePanel(); else openPanel("find"); };
+  trayBtn.onclick = function () { if (panelMode === "tray") closePanel(); else openPanel("tray"); };
+  document.getElementById("panelClose").onclick = function () { closePanel(); };
+  query.oninput = refreshPanel;
+  cardLayer.addEventListener("input", function () { if (panelMode === "find") refreshPanel(); });
+  query.onkeydown = function (e) {
+    if (e.isComposing) return;
+    var first = results.querySelector("button");
+    if (first && ["ArrowDown","Enter"].includes(e.key)) {
+      e.preventDefault(); if (e.key === "Enter") first.click(); else first.focus();
+    }
+  };
+  trayForm.onsubmit = function (e) {
+    e.preventDefault();
+    if (readOnly || !trayText.value.trim()) return;
+    var text = trayText.value.trim(), url = webUrl(text,true);
+    addCard(url ? "link" : "note",null,null,url,{unsorted:true,body:url ? "" : text});
+    trayText.value = ""; trayText.focus();
+  };
+  trayText.onkeydown = function (e) {
+    if (!e.isComposing && (e.metaKey || e.ctrlKey) && e.key === "Enter") {
+      e.preventDefault(); trayForm.requestSubmit();
+    }
+  };
+
   // ---------- board title ----------
   boardTitle.addEventListener("input", function () { state.title = boardTitle.value; markDirty(); });
   boardTitle.disabled = readOnly;
@@ -3242,6 +3564,8 @@
     var wl = app.querySelector("#world"); if (wl) wl.removeAttribute("style");
     var eh = app.querySelector("#emptyHint"); if (eh) eh.removeAttribute("style");
     var md = app.querySelector("#modeBadge"); if (md) { md.setAttribute("hidden", ""); md.textContent = ""; }
+    var panelCopy = app.querySelector("#cardPanel");
+    if (panelCopy) { panelCopy.hidden = true; panelCopy.querySelector("#panelResults").replaceChildren(); }
     var cd = app.querySelector("#connDel"); if (cd) cd.setAttribute("hidden", "");
     var pbtn = app.querySelector("#publishBtn");
     if (pbtn) { pbtn.classList.remove("dirty"); pbtn.innerHTML = PUB_BTN_HTML; }
@@ -3478,6 +3802,7 @@
     getStats: function () { try { return stateStats(state); } catch (e) { return { cards: 0, images: 0, items: 0, textLen: 0, contingency: 0 }; } },
     isEmpty: function () { return !state.cards || Object.keys(state.cards).length === 0; },
     isDirty: function () { return !!dirty; },
+    canEdit: function () { return !readOnly; },
     onDirty: function (cb) { _cnOnDirty = cb; },
     applyRemote: function (obj) {
       if (!obj || typeof obj !== "object") return;
@@ -3493,8 +3818,13 @@
       updatePublishMeta();
       setTimeout(function () { try { Object.keys(state.cards).forEach(function (id) { refreshCardHeight(id); }); renderConns(); } catch (e) {} }, 60);
     },
+    saveRecovery: function () {
+      var payload = JSON.stringify({savedAt:now(),state:state});
+      try { localStorage.setItem(DRAFT_KEY + ":recovery",payload); return Promise.resolve(true); }
+      catch (err) { return idbSet(DRAFT_KEY + ":recovery",payload); }
+    },
     markSynced: function () {
-      dirty = false;
+      clearTimeout(saveTimer); dirty = false;
       document.body.classList.remove("dirty");
       publishBtn.classList.remove("dirty");
       try { localStorage.removeItem(DRAFT_KEY); } catch (e) {}
@@ -3554,27 +3884,54 @@
     }
 
     // 누구나 편집 가능 — 관리자 구분 없이 하나의 클라이언트로 읽기·쓰기 모두 처리
+    document.body.classList.add("cn-online");
+    var mode = document.getElementById("modeBadge");
+    if (mode.textContent === "로컬 전용") mode.hidden = true;
     var db = window.supabase.createClient(SB_URL, SB_ANON, { auth: { persistSession: false } });
     var read = db;
 
     var myRev = 0, pushTimer = null, pushing = false, again = false;
-
-    // --- 초기 로드 ---
-    setBadge("연결 중…", "warn");
-    fetchBoard().then(function (row) {
-      var hasContent = row && row.content && typeof row.content === "object" &&
-        Object.keys(row.content.cards || {}).length > 0;
-      myRev = row ? (row.rev || 0) : 0;
-      setBadge(hasContent ? "동기화됨" : "새 보드 — 편집하면 자동 저장", hasContent ? "ok" : "warn");
-      if (hasContent) cn.applyRemote(row.content);
-      subscribe();
-    }).catch(function (err) {
-      console.warn("[cn] load error", err);
-      setBadge("서버 연결 실패 — 로컬만 저장", "err");
-    });
+    var loaded = false, conflicted = false, edits = 0;
+    function acceptRow(row) {
+      myRev = row.rev || 0;
+      var content = row.content || {};
+      content.rev = myRev; content.title = content.title || row.title || "새 프로젝트";
+      cn.applyRemote(content);
+    }
+    function conflict() {
+      if (conflicted) return;
+      conflicted = true; clearTimeout(pushTimer); badge.style.pointerEvents = "auto";
+      setBadge("서버에 새 버전 · 초안은 이 기기에 보관", "warn");
+      cn.toast("다른 변경사항이 있습니다. 내 초안을 복구 목록에 보관하고 서버 버전을 열 수 있습니다.", "서버 버전 열기", function () {
+        fetchBoard().then(function (row) {
+          var version = edits;
+          return cn.saveRecovery().then(function (saved) {
+            if (!saved || edits !== version) {
+              conflicted = false; conflict(); return;
+            }
+            acceptRow(row); cn.markSynced(); conflicted = false;
+            setBadge("동기화됨", "ok");
+          });
+        }).catch(function () { conflicted = false; conflict(); });
+      }, 60000);
+    }
+    function loadBoard() {
+      fetchBoard().then(function (row) {
+        myRev = row.rev || 0; loaded = true;
+        if (!cn.isDirty() || !cn.canEdit()) {
+          acceptRow(row); setBadge("동기화됨", "ok");
+        } else if ((cn.getState().rev || 0) === myRev) {
+          queueSave();
+        } else { conflict(); }
+        subscribe();
+      }).catch(function () {
+        setBadge("연결 대기 · 로컬에 저장", "warn"); setTimeout(loadBoard,10000);
+      });
+    }
+    setBadge("연결 중…", "warn"); loadBoard();
 
     function fetchBoard() {
-      return read.from("boards").select("content,rev").eq("id", CN_BOARD_ID).single().then(function (r) {
+      return read.from("boards").select("title,content,rev").eq("id", CN_BOARD_ID).single().then(function (r) {
         if (r.error) throw r.error;
         return r.data;
       });
@@ -3588,11 +3945,10 @@
             fetchBoard().then(function (row) {
               if (!row || (row.rev || 0) <= myRev) return;
               if (cn.isDirty()) {
-                cn.toast("다른 사람이 방금 이 보드를 수정했습니다.", "새로고침", function () { location.reload(); }, 15000);
+                if (!pushing) conflict();
                 return;
               }
-              myRev = row.rev || 0;
-              cn.applyRemote(row.content);
+              acceptRow(row);
               setBadge("동기화됨", "ok");
             }).catch(function () {});
           })
@@ -3601,11 +3957,14 @@
     }
 
     // --- 저장 트리거 (누구나) ---
-    cn.onDirty(function () {
+    function queueSave() {
+      if (!loaded || conflicted) return;
       clearTimeout(pushTimer);
       setBadge("저장 대기…", "warn");
-      pushTimer = setTimeout(function () { pushNow(); }, 1400);
-    });
+      pushTimer = setTimeout(pushNow,1400);
+    }
+    cn.onDirty(function () { edits++; queueSave(); });
+    badge.onclick = function () { if (conflicted) { conflicted = false; conflict(); } };
 
     function extOf(u) {
       var m = /^data:image\/([a-z0-9.+-]+);/i.exec(u || "");
@@ -3639,18 +3998,21 @@
     }
 
     function pushNow() {
+      if (!loaded || conflicted || !cn.isDirty()) return;
       if (pushing) { again = true; return; }
       pushing = true; clearTimeout(pushTimer);
       uploadImages().then(function () {
         cn.refreshImages();
         var content = JSON.parse(JSON.stringify(cn.getState()));
-        var nextRev = myRev + 1;
+        var version = edits, nextRev = myRev + 1;
         content.rev = nextRev;
         setBadge("저장 중…", "warn");
-        return db.from("boards").update({ title: content.title || "새 프로젝트", content: content, rev: nextRev, updated_at: new Date().toISOString() }).eq("id", CN_BOARD_ID)
+        return db.from("boards").update({ title: content.title || "새 프로젝트", content: content, rev: nextRev, updated_at: new Date().toISOString() }).eq("id", CN_BOARD_ID).eq("rev", myRev).select("rev")
           .then(function (r) {
             if (r.error) throw r.error;
-            myRev = nextRev;
+            if (!r.data || !r.data.length) { conflict(); return; }
+            myRev = nextRev; cn.getState().rev = myRev;
+            if (edits !== version) { again = true; return; }
             cn.markSynced();
             setBadge("동기화됨", "ok");
           });
