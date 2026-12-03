@@ -445,6 +445,25 @@
   }
   .iv-btn:hover { background: rgba(255,255,255,0.18); }
   .iv-z { color: rgba(255,255,255,0.72); font-family: "IBM Plex Mono", monospace; font-size: 12px; min-width: 50px; text-align: center; }
+  .img-tools:focus-within { opacity:1; }
+  #cropEditor { width:min(820px,94vw); max-width:94vw; max-height:96dvh; padding:18px; border:1px solid var(--hair-strong); border-radius:12px; background:var(--surface); color:var(--ink); margin:auto; }
+  #cropEditor::backdrop { background:rgba(8,9,12,.82); }
+  #cropEditor h2 { margin:0 0 4px; font-size:19px; }
+  #cropEditor p { margin:0 0 12px; font-size:13px; color:var(--ink-soft); }
+  .crop-stage { height:min(56dvh,560px); display:grid; place-items:center; background:#17181b; }
+  .crop-frame { position:relative; overflow:hidden; cursor:crosshair; touch-action:none; user-select:none; }
+  .crop-frame img { display:block; width:100%; height:100%; pointer-events:none; }
+  .crop-box { position:absolute; box-shadow:0 0 0 120vmax rgba(0,0,0,.58),inset 0 0 0 2px white; cursor:move; }
+  .crop-grip { position:absolute; width:18px; height:18px; margin:0; padding:0; border:0; background:transparent; }
+  .crop-grip::after { content:""; position:absolute; inset:3px; background:white; border:1px solid #444; }
+  .crop-grip[data-side=nw] { top:0; left:0; cursor:nwse-resize; }
+  .crop-grip[data-side=ne] { top:0; right:0; cursor:nesw-resize; }
+  .crop-grip[data-side=sw] { bottom:0; left:0; cursor:nesw-resize; }
+  .crop-grip[data-side=se] { bottom:0; right:0; cursor:nwse-resize; }
+  .crop-bar { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding-top:12px; }
+  .crop-bar output { flex:1; font-size:12px; color:var(--ink-soft); }
+  .crop-bar button { font:inherit; font-size:13px; color:var(--ink); border:1px solid var(--hair-strong); border-radius:5px; background:var(--surface); padding:6px 12px; cursor:pointer; }
+  .crop-bar .crop-apply { background:var(--ink); color:var(--surface); }
   .iv-cap { position: absolute; left: 0; right: 0; bottom: 60px; text-align: center; color: rgba(255,255,255,0.7); font-size: 12px; pointer-events: none; }
 
   #canvas.file-over::after {
@@ -1600,9 +1619,7 @@
     if (c.type === "image") {
       el.classList.add("image");
       if (c.src) {
-        var imgEl = h("img", "img-el", { alt: c.caption || "이미지", draggable: "false" });
-        imgEl.src = c.src;
-        imgEl.addEventListener("error", function () { c.src = ""; rebuildCard(c.id); });
+        var imgEl = displayedImage(c,"img-el");
         if (readOnly) {
           // 보기 전용: 이미지 위 터치는 캔버스로 흘려보내 화면 이동/확대축소 가능, 그대로 탭하면 크게 보기
           imgEl.addEventListener("click", function () {
@@ -1630,7 +1647,13 @@
           var r = mn2.getBoundingClientRect(); openCtxMenu(r.left, r.bottom + 4, c);
         });
         tools.appendChild(zm2);
-        if (!readOnly) { tools.appendChild(an2); tools.appendChild(mn2); }
+        if (!readOnly) {
+          var cropBtn = h("button", "crop-tool", {type:"button",title:"이미지 자르기","aria-label":"이미지 자르기"});
+          cropBtn.innerHTML = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 1v13a1 1 0 0 0 1 1h13M1 5h13a1 1 0 0 1 1 1v13"/></svg>';
+          cropBtn.onpointerdown = function (e) { e.stopPropagation(); };
+          cropBtn.onclick = function () { openImageCrop(c); };
+          tools.append(cropBtn,an2,mn2);
+        }
         el.appendChild(tools);
 
         var cap = h("input", "img-cap", { value: c.caption || "", placeholder: "캡션", spellcheck: "false" });
@@ -2544,7 +2567,7 @@
     });
   }
   function deleteCard(id) { deleteCards([id]); }
-  function bringFront(c) { c.z = ++state.zTop; var el = cardLayer.querySelector('[data-id="' + c.id + '"]'); if (el) el.style.zIndex = c.z; }
+  function bringFront(c) { if (c.z === state.zTop) return; c.z = ++state.zTop; var el = cardLayer.querySelector('[data-id="' + c.id + '"]'); if (el) el.style.zIndex = c.z; }
   function sendBack(c) {
     var zs = Object.keys(state.cards).map(function (k) { return state.cards[k].z || 1; });
     c.z = Math.min.apply(null, zs) - 1;
@@ -2985,6 +3008,142 @@
   function closePop() {}  /* 댓글 기능 제거됨 */
 
   // ---------- 이미지 뷰어 (클릭하면 그 이미지만 크게, 확대/축소) ----------
+  function imageCrop(card) {
+    var r = card.crop;
+    if (!r || ![r.x,r.y,r.w,r.h,r.sourceW,r.sourceH].every(Number.isFinite)) return null;
+    return r.x >= 0 && r.y >= 0 && r.w > 0 && r.h > 0 &&
+      r.x + r.w <= r.sourceW && r.y + r.h <= r.sourceH ? r : null;
+  }
+
+  // 같은 원본과 픽셀 좌표로 카드와 확대 뷰를 그린다.
+  function displayedImage(card, cls) {
+    var crop = imageCrop(card), label = card.caption || "이미지";
+    if (!crop) return h("img",cls,{src:card.src,alt:label,draggable:"false"});
+    var ns = "http://www.w3.org/2000/svg";
+    var frame = document.createElementNS(ns,"svg");
+    frame.setAttribute("class",cls);
+    frame.setAttribute("role","img"); frame.setAttribute("aria-label",label);
+    frame.setAttribute("width",crop.w); frame.setAttribute("height",crop.h);
+    frame.setAttribute("viewBox","0 0 " + crop.w + " " + crop.h);
+    var clip = document.createElementNS(ns,"svg");
+    clip.setAttribute("width",crop.w); clip.setAttribute("height",crop.h);
+    clip.setAttribute("overflow","hidden");
+    var source = document.createElementNS(ns,"image");
+    source.setAttribute("href",card.src);
+    source.setAttribute("width",crop.sourceW); source.setAttribute("height",crop.sourceH);
+    source.setAttribute("x",-crop.x); source.setAttribute("y",-crop.y);
+    clip.appendChild(source); frame.appendChild(clip);
+    return frame;
+  }
+
+  function openImageCrop(card) {
+    if (readOnly || !card.src || document.getElementById("cropEditor")) return;
+    closeImageViewer();
+    var dialog = h("dialog","",{id:"cropEditor","aria-labelledby":"cropHeading"});
+    var heading = h("h2",null,{id:"cropHeading"}); heading.textContent = "이미지 자르기";
+    var hint = h("p"); hint.textContent = "드래그해 영역을 정하세요. 모서리로 크기를 바꾸고 안쪽을 끌어 이동하세요.";
+    var stage = h("div","crop-stage");
+    var frame = h("div","crop-frame");
+    var photo = h("img",null,{alt:"자르기 전 원본",draggable:"false"});
+    var box = h("div","crop-box",{tabindex:"0","aria-label":"선택 영역 · 방향키로 이동"});
+    var corners = {nw:"왼쪽 위",ne:"오른쪽 위",sw:"왼쪽 아래",se:"오른쪽 아래"};
+    Object.keys(corners).forEach(function (side) {
+      var grip = h("button","crop-grip",{type:"button","data-side":side,"aria-label":corners[side] + " 모서리 · 방향키로 조절"});
+      box.appendChild(grip);
+    });
+    frame.append(photo,box); stage.appendChild(frame);
+    var bar = h("div","crop-bar"), size = h("output");
+    var reset = h("button",null,{type:"button"}); reset.textContent = "원본 전체";
+    var cancel = h("button",null,{type:"button"}); cancel.textContent = "취소";
+    var save = h("button","crop-apply",{type:"button"}); save.textContent = "적용";
+    bar.append(reset,size,cancel,save); dialog.append(heading,hint,stage,bar);
+    var W = 0, H = 0, rect = null, drag = null;
+    reset.disabled = save.disabled = true; size.textContent = "불러오는 중…";
+    function paint() {
+      box.style.left = 100*rect.x/W + "%"; box.style.top = 100*rect.y/H + "%";
+      box.style.width = 100*rect.w/W + "%"; box.style.height = 100*rect.h/H + "%";
+      size.textContent = rect.w + " × " + rect.h + " px";
+    }
+    function fit() {
+      if (!W || !H) return;
+      var k = Math.min(stage.clientWidth/W,stage.clientHeight/H);
+      frame.style.width = W*k + "px"; frame.style.height = H*k + "px";
+    }
+    var observer = new ResizeObserver(fit);
+    dialog.addEventListener("close",function () { observer.disconnect(); dialog.remove(); });
+    cancel.onclick = function () { dialog.close(); };
+    reset.onclick = function () { rect = {x:0,y:0,w:W,h:H}; paint(); };
+    save.onclick = function () {
+      if (!rect || state.cards[card.id] !== card || readOnly) {
+        dialog.close(); toast("보드가 변경되었습니다. 이미지를 다시 선택해 주세요."); return;
+      }
+      var old = imageCrop(card) || {x:0,y:0,w:W,h:H};
+      if (["x","y","w","h"].some(function (key) { return old[key] !== rect[key]; })) {
+        clearTimeout(histTimer); histCommit();
+        var baseW = old.originalW || card.w, baseH = old.originalH || card.h;
+        if (rect.w === W && rect.h === H) {
+          delete card.crop; card.w = baseW; card.h = baseH;
+        } else {
+          var scale = Math.min(card.w/old.w,card.h/old.h);
+          card.crop = Object.assign({sourceW:W,sourceH:H,originalW:baseW,originalH:baseH},rect);
+          card.w = Math.max(MIN_SIZE.image[0],Math.round(rect.w*scale));
+          card.h = Math.max(MIN_SIZE.image[1],Math.round(rect.h*scale));
+        }
+        rebuildCard(card.id); markDirty();
+      }
+      dialog.close();
+    };
+
+    function point(e) {
+      var r = frame.getBoundingClientRect();
+      return {x:clamp(Math.round((e.clientX-r.left)*W/r.width),0,W),y:clamp(Math.round((e.clientY-r.top)*H/r.height),0,H)};
+    }
+    function adjust(start,mode,dx,dy) {
+      if (mode === "move") return {x:clamp(start.x+dx,0,W-start.w),y:clamp(start.y+dy,0,H-start.h),w:start.w,h:start.h};
+      var l=start.x,t=start.y,r=l+start.w,b=t+start.h;
+      if (mode.includes("w")) l=clamp(l+dx,0,r-1); else r=clamp(r+dx,l+1,W);
+      if (mode.includes("n")) t=clamp(t+dy,0,b-1); else b=clamp(b+dy,t+1,H);
+      return {x:l,y:t,w:r-l,h:b-t};
+    }
+    frame.onpointerdown = function (e) {
+      if (!rect || drag || e.button !== 0) return;
+      var mode = e.target.dataset.side || (box.contains(e.target) && (rect.w !== W || rect.h !== H) ? "move" : "draw");
+      drag = {id:e.pointerId, mode:mode, at:point(e), start:Object.assign({},rect)};
+      frame.setPointerCapture(e.pointerId); e.preventDefault();
+    };
+    function updateDrag(e) {
+      if (!drag || e.pointerId !== drag.id) return;
+      var p = point(e), a = drag.at;
+      if (drag.mode === "draw") {
+        if (p.x === a.x && p.y === a.y) return;
+        rect = {x:Math.min(W-1,a.x,p.x),y:Math.min(H-1,a.y,p.y),w:Math.max(1,Math.abs(p.x-a.x)),h:Math.max(1,Math.abs(p.y-a.y))};
+      } else rect = adjust(drag.start,drag.mode,p.x-a.x,p.y-a.y);
+      paint();
+    }
+    frame.onpointermove = updateDrag;
+    frame.onpointerup = function (e) { if (drag && drag.id === e.pointerId) { updateDrag(e); drag = null; } };
+    frame.onlostpointercapture = frame.onpointercancel = function (e) {
+      if (drag && drag.id === e.pointerId) { rect = drag.start; drag = null; paint(); }
+    };
+    dialog.onkeydown = function (e) {
+      e.stopPropagation();
+      if (!rect || !box.contains(e.target) || !["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key)) return;
+      e.preventDefault();
+      var step = e.shiftKey ? 10 : 1;
+      rect = adjust(rect,e.target.dataset.side || "move",e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0,e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0);
+      paint();
+    };
+    ["keyup","paste","copy","cut"].forEach(function (event) { dialog.addEventListener(event,function (e) { e.stopPropagation(); }); });
+    photo.onload = function () {
+      W = photo.naturalWidth; H = photo.naturalHeight;
+      var prev = imageCrop(card);
+      rect = prev && prev.sourceW === W && prev.sourceH === H ? {x:prev.x,y:prev.y,w:prev.w,h:prev.h} : {x:0,y:0,w:W,h:H};
+      reset.disabled = save.disabled = false; fit(); paint();
+    };
+    photo.onerror = function () { size.textContent = "원본을 불러올 수 없습니다."; };
+    document.body.appendChild(dialog); dialog.showModal(); observer.observe(stage); photo.src = card.src;
+  }
+
   var imgViewer = null;
   function closeImageViewer() { if (imgViewer) { imgViewer.remove(); imgViewer = null; } }
   function ivBtn(txt, fn) {
@@ -2997,7 +3156,7 @@
     closeImageViewer();
     var ov = h("div", "img-viewer");
     var stage = h("div", "iv-stage");
-    var im = h("img", "iv-img", { src: c.src, alt: c.caption || "", draggable: "false" });
+    var im = displayedImage(c,"iv-img");
     var z = 1, px = 0, py = 0;
     function apply() { im.style.transform = "translate(" + px + "px," + py + "px) scale(" + z + ")"; }
     function setZoom(nz) { z = clamp(nz, 0.15, 10); apply(); zlbl.textContent = Math.round(z * 100) + "%"; }
@@ -3011,6 +3170,7 @@
     bar.appendChild(zlbl);
     bar.appendChild(ivBtn("+", function () { setZoom(z * 1.25); }));
     bar.appendChild(ivBtn("맞춤", function () { px = py = 0; setZoom(1); }));
+    if (!readOnly) bar.appendChild(ivBtn("자르기",function () { openImageCrop(c); }));
     bar.appendChild(ivBtn("닫기 ✕", closeImageViewer));
     ov.appendChild(bar);
     setZoom(1);
